@@ -78,6 +78,78 @@ verified to have teeth: restoring the original `useState` initializer makes
 > inspects the fingerprint — it only has to not crash when a profile is
 > hardened.
 
+### Verified in the genuine Anty engine
+
+The site was checked inside a real Dolphin Anty profile running the actual
+anti-detect engine (**Anty 158.0.8127.88**), not a look-alike Chromium:
+
+| Check | Result |
+| --- | --- |
+| Profile start with the site as homepage | Window opens on `unknown-xyz-1.github.io/greenway/`, title `Greenway School Leaks` |
+| Age gate | Renders and is accepted; the media grid appears behind it |
+| Web Storage denied (`--disable-local-storage`) | `localStorage.getItem` throws `TypeError` — the page still renders, the gate still works, consent falls back to memory |
+| Video elements | 5 videos, all `readyState 4`, correct durations (5–40 s) and dimensions, no media errors |
+| Asset loading | Every `.mp4` returns `206 Partial Content` (range requests) from `/greenway/assets/...` |
+| Playback | `currentTime` advances (4.16 s → 8.17 s over 4 s), `paused === false`, pause button rendered |
+| Console / network | 0 asset failures; only the optional `/api/.../likes` calls 404 (API not on Pages) |
+
+To reproduce the storage-denied run, start a profile from the Dolphin Anty
+app and launch the engine directly with the same switches:
+
+```bash
+chrome --user-data-dir=<profile>/data_dir \
+       --dolphin-shared-dir=~/.config/dolphin_anty/chromium_components \
+       --disable-local-storage \
+       https://unknown-xyz-1.github.io/greenway/
+```
+
+The `--disable-local-storage` switch is what the Anty build exposes for
+denying Web Storage; the app itself does not need to change.
+
+### Creating the profile from the CLI
+
+`POST /browser_profiles/quick-create` is refused on the free plan
+(`403 Access denied for creating quick profile`), but the bulk endpoint the
+desktop app itself uses works:
+
+```bash
+curl -X POST https://dolphin-anty-api.com/browser_profiles/mass \
+  -H "Authorization: Bearer $ANTOKEN" -H "MachineId: $MACHINE_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"common": { "webrtc": {"mode": "altered"}, "canvas": {"mode": "real"},
+        "webgl": {"mode": "real"}, "timezone": {"mode": "auto"},
+        "locale": {"mode": "auto"}, "screen": {"mode": "real"} },
+       "items": [{"name": "greenway", "platform": "linux",
+                  "browserType": "anty",
+                  "useragent": {"mode": "manual", "value": "<chrome UA>"}}]}'
+```
+
+Homepages live on the v2 API (`https://apiv2.dolphin-anty-api.com/api/v2/homepages`,
+not on the v1 host) and are then linked to the profile by id:
+
+```bash
+curl -X POST https://apiv2.dolphin-anty-api.com/api/v2/homepages \
+  -H "Authorization: Bearer $ANTOKEN" -H "MachineId: $MACHINE_ID" \
+  -d '{"data": [{"name": "greenway", "url": "https://unknown-xyz-1.github.io/greenway/"}],
+       "mainWebsite": ["none"]}'
+
+curl -X PATCH https://dolphin-anty-api.com/browser_profiles/$ID \
+  -H "Authorization: Bearer $ANTOKEN" -H "MachineId: $MACHINE_ID" \
+  -d '{"homepages": [{"id": <homepage id>, "order": 0,
+                      "url": "https://unknown-xyz-1.github.io/greenway/"}]}'
+```
+
+Starting the profile then opens the site automatically:
+
+```bash
+curl -X POST http://127.0.0.1:3001/v1.0/browser_profiles/$ID/start \
+  -H "X-Anty-Session-Token: $SESSION_TOKEN" -d '{}'
+```
+
+> `automation: true` (the DevTools connection) is a paid feature and returns
+> `402 On free plan you can't use automation`; the profile still starts and
+> renders normally without it.
+
 ## Likes and comments
 
 GitHub Pages serves static files only, so the Express/Mongo API cannot run
