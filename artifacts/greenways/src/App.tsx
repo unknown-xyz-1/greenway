@@ -12,8 +12,26 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { galleryImageUrl, localVideos, type LocalVideo } from "./local-media";
+import { readKey, removeKey, writeKey } from "./safe-storage";
 
 const SNAP_ID = "ekampreet.16";
+
+/**
+ * Where the likes/comments API lives.
+ *
+ * GitHub Pages serves only static files, so the Express API has to be
+ * reached elsewhere. `VITE_API_ORIGIN` points at it when it is deployed
+ * (e.g. https://hate-terminal.onrender.com); when it is unset the app calls
+ * the relative `/api` path, which the Vite dev server proxies to localhost.
+ * If neither exists the calls fail and every consumer degrades to an empty
+ * value rather than breaking the page.
+ */
+const API_ORIGIN = (import.meta.env.VITE_API_ORIGIN as string | undefined) ?? "";
+
+/** Build an API URL that works both behind the dev proxy and on Pages. */
+function apiUrl(path: string): string {
+  return `${API_ORIGIN}${path}`;
+}
 
 type ActiveTab = "videos" | "images";
 
@@ -28,7 +46,7 @@ function LikeButton({ mediaId }: { mediaId: string }) {
   const [isLiked, setIsLiked] = useState(false);
 
   useEffect(() => {
-    void fetch(`/api/videos/${mediaId}/likes`)
+    void fetch(apiUrl(`/api/videos/${mediaId}/likes`))
       .then((response) => response.json())
       .then((result) => {
         if (typeof result.count === "number") {
@@ -43,7 +61,7 @@ function LikeButton({ mediaId }: { mediaId: string }) {
   const toggleLike = async () => {
     if (isLiked) return;
 
-    const response = await fetch(`/api/videos/${mediaId}/likes`, {
+    const response = await fetch(apiUrl(`/api/videos/${mediaId}/likes`), {
       method: "POST",
     });
     if (!response.ok) return;
@@ -77,7 +95,7 @@ function CommentSection({ videoId }: { videoId: string }) {
   const [draft, setDraft] = useState("");
 
   useEffect(() => {
-    void fetch(`/api/videos/${videoId}/comments`)
+    void fetch(apiUrl(`/api/videos/${videoId}/comments`))
       .then((response) => response.json())
       .then((result) => {
         if (Array.isArray(result)) {
@@ -94,7 +112,7 @@ function CommentSection({ videoId }: { videoId: string }) {
     const body = draft.trim();
     if (!body) return;
 
-    const response = await fetch(`/api/videos/${videoId}/comments`, {
+    const response = await fetch(apiUrl(`/api/videos/${videoId}/comments`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ body }),
@@ -219,7 +237,15 @@ function VideoPreviewOverlay({
     if (!element) return;
 
     if (element.paused) {
-      void element.play();
+      // play() returns a promise that rejects when the browser refuses the
+      // request. Anti-detect profiles (Dolphin Anty) commonly ship strict
+      // autoplay/permission policies, and an unhandled rejection there logs
+      // an error and can leave the control state out of sync. Catch it and
+      // reflect reality back into the UI.
+      element
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
     } else {
       element.pause();
     }
@@ -555,36 +581,35 @@ function AgeGateModal({
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("videos");
   const [selectedVideo, setSelectedVideo] = useState<LocalVideo | null>(null);
+  // Storage reads go through safe-storage: Dolphin Anty and other anti-detect
+  // profiles deny Web Storage, and a bare `window.localStorage` getter throws
+  // SecurityError — inside a useState initializer that runs during render, so
+  // it would blank the entire page instead of just losing the preference.
   const [hasAgeConsent, setHasAgeConsent] = useState<boolean>(
-    () =>
-      typeof window !== "undefined" &&
-      window.localStorage.getItem("greenway-age-consent") === "true",
+    () => readKey("greenway-age-consent") === "true",
   );
   const [visitorCount, setVisitorCount] = useState<number>(() =>
-    typeof window !== "undefined"
-      ? Number(window.localStorage.getItem("greenway-visitor-count") ?? "0")
-      : 0,
+    Number(readKey("greenway-visitor-count") ?? "0"),
   );
   const [ageDenied, setAgeDenied] = useState(false);
 
   useEffect(() => {
-    if (typeof window === "undefined" || hasAgeConsent) return;
-    const count =
-      Number(window.localStorage.getItem("greenway-visitor-count") ?? "0") + 1;
-    window.localStorage.setItem("greenway-visitor-count", String(count));
+    if (hasAgeConsent) return;
+    const count = Number(readKey("greenway-visitor-count") ?? "0") + 1;
+    writeKey("greenway-visitor-count", String(count));
     setVisitorCount(count);
   }, [hasAgeConsent]);
 
   const handleAgree = () => {
     setHasAgeConsent(true);
     setAgeDenied(false);
-    window.localStorage.setItem("greenway-age-consent", "true");
+    writeKey("greenway-age-consent", "true");
   };
 
   const handleDeny = () => {
     setHasAgeConsent(false);
     setAgeDenied(true);
-    window.localStorage.removeItem("greenway-age-consent");
+    removeKey("greenway-age-consent");
   };
 
   if (!hasAgeConsent) {
@@ -601,7 +626,11 @@ export default function App() {
   return (
     <div className="site-shell">
       <header className="site-header">
-        <a className="brand" href="/" aria-label="Greenway School Leaks home">
+        <a
+          className="brand"
+          href={import.meta.env.BASE_URL}
+          aria-label="Greenway School Leaks home"
+        >
           <span className="brand-mark" aria-hidden="true">
             G
           </span>

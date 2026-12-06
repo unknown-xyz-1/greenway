@@ -1,0 +1,72 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [slay-work]
+  workflow_dispatch:
+
+# Only one Pages deployment may run at a time; queue behind any in-flight run.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Pages serves the project site at /<repo>/, so every asset URL and the
+# og:image must carry that prefix — Vite rewrites them from BASE_PATH.
+env:
+  BASE_PATH: /greenway/
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        # Version comes from package.json "packageManager"; must match the
+        # lockfile or pnpm refuses to install.
+        with:
+          version: 10.32.1
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Build site
+        run: pnpm --filter @workspace/greenways run build
+
+      # GitHub Pages only serves files that exist; without this a deep link
+      # (or any refresh on a subpath) returns the default 404 page. The SPA
+      # has no router, but the fallback still keeps the site reachable.
+      - name: Add SPA fallback
+        run: cp artifacts/greenways/dist/public/index.html artifacts/greenways/dist/public/404.html
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: artifacts/greenways/dist/public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
