@@ -135,3 +135,80 @@ test("live media view renders video cards", async ({ page }) => {
 
   expect(log.realFailures, log.describe()).toEqual([]);
 });
+
+/** Elements wider than the viewport cause a horizontal scrollbar on mobile. */
+async function overflowingElements(page: Page) {
+  return page.evaluate(() => {
+    const viewportWidth = document.documentElement.clientWidth;
+    return Array.from(document.querySelectorAll<HTMLElement>("body *"))
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        return rect.left < -1 || rect.right > viewportWidth + 1;
+      })
+      .map((element) => ({
+        tag: element.tagName,
+        className: element.className,
+        left: Math.round(element.getBoundingClientRect().left),
+        right: Math.round(element.getBoundingClientRect().right),
+        viewportWidth,
+      }))
+      .slice(0, 10);
+  });
+}
+
+for (const viewport of [
+  { name: "desktop", width: 1440, height: 1000 },
+  { name: "mobile", width: 390, height: 844 },
+]) {
+  test(`live layout fits the ${viewport.name} viewport with real media`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({
+      width: viewport.width,
+      height: viewport.height,
+    });
+
+    await page.goto(SITE, { waitUntil: "networkidle" });
+
+    const agree = page.getByRole("button", { name: /agree/i });
+    await expect(agree.first()).toBeVisible({ timeout: 20_000 });
+    await agree.first().click();
+
+    await expect(page.getByRole("heading", { name: "Leak videos" })).toBeVisible({
+      timeout: 20_000,
+    });
+
+    // Five cards, each with a video that actually decoded a frame.
+    await expect(page.locator(".video-card")).toHaveCount(5);
+    const states = await page
+      .locator(".video-card video")
+      .evaluateAll((els) =>
+        els.map((el) => {
+          const video = el as HTMLVideoElement;
+          return {
+            currentSrc: video.currentSrc,
+            readyState: video.readyState,
+            width: video.videoWidth,
+            height: video.videoHeight,
+          };
+        }),
+      );
+    expect(states).toHaveLength(5);
+    for (const state of states) {
+      expect(state.currentSrc).toBeTruthy();
+      expect(state.readyState).toBeGreaterThanOrEqual(1);
+      expect(state.width).toBeGreaterThan(0);
+      expect(state.height).toBeGreaterThan(0);
+    }
+
+    expect(await overflowingElements(page)).toEqual([]);
+
+    // The other tab renders too.
+    await page.getByRole("tab", { name: "Images" }).click();
+    await expect(page.getByRole("tab", { name: "Images" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await overflowingElements(page)).toEqual([]);
+  });
+}
