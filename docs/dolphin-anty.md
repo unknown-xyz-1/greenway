@@ -106,6 +106,10 @@ chrome --user-data-dir=<profile>/data_dir \
 The `--disable-local-storage` switch is what the Anty build exposes for
 denying Web Storage; the app itself does not need to change.
 
+The exact scripts used for that run live in `scripts/anty-verify/` — they
+drive the real engine over CDP and are documented in
+`scripts/anty-verify/README.md`.
+
 ### Creating the profile from the CLI
 
 `POST /browser_profiles/quick-create` is refused on the free plan
