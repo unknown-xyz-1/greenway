@@ -10,6 +10,8 @@
     "build:render": "pnpm run typecheck && PORT=3000 BASE_PATH=/ pnpm --filter @workspace/greenways run build && mkdir -p artifacts/api-server/public && cp -r artifacts/greenways/dist/public/. artifacts/api-server/public/ && NODE_ENV=production pnpm --filter @workspace/api-server run build",
     "start": "pnpm --filter @workspace/api-server run start",
     "start:local": "set -a; . ./.env; set +a; pnpm start",
+    "test:dolphin": "playwright test tests/dolphin-anty.spec.ts",
+    "test:live": "playwright test tests/live-pages.spec.ts",
     "typecheck": "pnpm -r --if-present run typecheck"
   },
   "packageManager": "pnpm@10.32.1",

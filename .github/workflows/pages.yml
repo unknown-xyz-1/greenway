@@ -21,7 +21,42 @@ env:
   BASE_PATH: /greenway/
 
 jobs:
+  # Guards the anti-detect compatibility fix. The suite injects the exact
+  # fault an anti-detect profile produces (a localStorage getter that throws
+  # SecurityError) and asserts the page still renders, the age gate still
+  # works and the tabs still switch. It was verified to fail against the
+  # pre-fix code, so it is a real regression test rather than a smoke test.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.32.1
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Chromium for Playwright
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build site
+        run: pnpm --filter @workspace/greenways run build
+
+      - name: Anti-detect browser compatibility tests
+        run: pnpm run test:dolphin
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -61,7 +96,7 @@ jobs:
           path: artifacts/greenways/dist/public
 
   deploy:
-    needs: build
+    needs: [build, test]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
