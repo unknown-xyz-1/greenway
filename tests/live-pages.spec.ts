@@ -180,26 +180,25 @@ for (const viewport of [
 
     // Five cards, each with a video that actually decoded a frame.
     await expect(page.locator(".video-card")).toHaveCount(5);
-    const states = await page
-      .locator(".video-card video")
-      .evaluateAll((els) =>
-        els.map((el) => {
-          const video = el as HTMLVideoElement;
-          return {
-            currentSrc: video.currentSrc,
-            readyState: video.readyState,
-            width: video.videoWidth,
-            height: video.videoHeight,
-          };
-        }),
-      );
-    expect(states).toHaveLength(5);
-    for (const state of states) {
-      expect(state.currentSrc).toBeTruthy();
-      expect(state.readyState).toBeGreaterThanOrEqual(1);
-      expect(state.width).toBeGreaterThan(0);
-      expect(state.height).toBeGreaterThan(0);
-    }
+
+    // The cards use preload="metadata", so the metadata request is still in
+    // flight when the grid appears. Poll rather than assert a snapshot.
+    await expect
+      .poll(
+        async () =>
+          page.locator(".video-card video").evaluateAll((els) => {
+            const videos = els as HTMLVideoElement[];
+            return {
+              count: videos.length,
+              withSrc: videos.filter((v) => !!v.currentSrc).length,
+              decoded: videos.filter(
+                (v) => v.readyState >= 1 && v.videoWidth > 0 && v.videoHeight > 0,
+              ).length,
+            };
+          }),
+        { timeout: 30_000, message: "all five videos load their metadata" },
+      )
+      .toEqual({ count: 5, withSrc: 5, decoded: 5 });
 
     expect(await overflowingElements(page)).toEqual([]);
 
